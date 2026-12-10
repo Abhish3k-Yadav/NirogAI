@@ -494,80 +494,15 @@ These are suggestions, not implemented features or committed roadmap items:
 The root `package.json` declares `MIT`, but there is no tracked `LICENSE` file. Add and verify the intended license text before distributing the project under a formal license.
 
 <a id="author"></a>
+
 ## ✨ Author
 
 <div align="center">
 
-<svg width="560" height="175" viewBox="0 0 560 175" xmlns="http://www.w3.org/2000/svg">
-  <defs>
-    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#0f172a">
-        <animate attributeName="stop-color" values="#0f172a;#1e1b4b;#0f172a" dur="7s" repeatCount="indefinite" />
-      </stop>
-      <stop offset="50%" stop-color="#1e293b">
-        <animate attributeName="stop-color" values="#1e293b;#312e81;#1e293b" dur="7s" repeatCount="indefinite" />
-      </stop>
-      <stop offset="100%" stop-color="#0f172a">
-        <animate attributeName="stop-color" values="#0f172a;#0f766e;#0f172a" dur="7s" repeatCount="indefinite" />
-      </stop>
-    </linearGradient>
-    <linearGradient id="accentLine" x1="0%" y1="0%" x2="100%" y2="0%">
-      <stop offset="0%" stop-color="#38bdf8" />
-      <stop offset="50%" stop-color="#a855f7" />
-      <stop offset="100%" stop-color="#2dd4bf" />
-    </linearGradient>
-  </defs>
+<a href="https://github.com/Abhish3k-Yadav">
+  <img src="https://img.shields.io/badge/Abhishek_Yadav-0F172A?style=for-the-badge&logo=github&logoColor=38BDF8" alt="Abhishek Yadav" />
+</a>
 
-  <!-- Animated outer glow ring -->
-  <rect x="6" y="6" width="548" height="163" rx="18" fill="url(#bgGrad)" stroke="url(#accentLine)" stroke-width="2">
-    <animate attributeName="stroke-opacity" values="0.55;1;0.55" dur="3.5s" repeatCount="indefinite" />
-  </rect>
-
-  <!-- Floating particles -->
-  <circle cx="52" cy="36" r="3" fill="#38bdf8">
-    <animate attributeName="cy" values="36;26;36" dur="3s" repeatCount="indefinite" />
-    <animate attributeName="opacity" values="0.3;0.9;0.3" dur="3s" repeatCount="indefinite" />
-  </circle>
-  <circle cx="508" cy="42" r="3.5" fill="#c084fc">
-    <animate attributeName="cy" values="42;54;42" dur="4s" repeatCount="indefinite" />
-    <animate attributeName="opacity" values="0.35;0.95;0.35" dur="4s" repeatCount="indefinite" />
-  </circle>
-  <circle cx="485" cy="138" r="2.5" fill="#2dd4bf">
-    <animate attributeName="cy" values="138;126;138" dur="3.6s" repeatCount="indefinite" />
-  </circle>
-
-  <!-- Orbiting emblem -->
-  <g transform="translate(88, 88)">
-    <circle r="34" fill="none" stroke="#38bdf8" stroke-width="1.5" stroke-dasharray="6 5" opacity="0.7">
-      <animateTransform attributeName="transform" type="rotate" from="0" to="360" dur="12s" repeatCount="indefinite" />
-    </circle>
-    <circle r="26" fill="#1e1b4b" stroke="#a855f7" stroke-width="2" />
-    <text x="0" y="7" text-anchor="middle" fill="#f8fafc" font-family="Segoe UI, Arial, sans-serif" font-size="20" font-weight="700">AY</text>
-    <circle cx="24" cy="-22" r="4" fill="#2dd4bf">
-      <animate attributeName="r" values="3;5;3" dur="2s" repeatCount="indefinite" />
-    </circle>
-  </g>
-
-  <!-- Name, Email & GitHub -->
-  <text x="148" y="64" fill="#f8fafc" font-family="Segoe UI, Arial, sans-serif" font-size="24" font-weight="700" letter-spacing="0.4">
-    Abhishek Yadav
-    <animate attributeName="opacity" values="0.9;1;0.9" dur="3s" repeatCount="indefinite" />
-  </text>
-
-  <line x1="148" y1="77" x2="512" y2="77" stroke="url(#accentLine)" stroke-width="1.5" opacity="0.65" />
-
-  <text x="148" y="104" fill="#bae6fd" font-family="Segoe UI, Arial, sans-serif" font-size="14">
-    ✉️ abhish3kkyadav@gmail.com
-  </text>
-
-  <text x="148" y="131" fill="#ddd6fe" font-family="Segoe UI, Arial, sans-serif" font-size="14">
-    ⚡ github.com/Abhish3k-Yadav
-  </text>
-</svg>
-
-<br/>
-
-[![Email](https://img.shields.io/badge/Email-abhish3kkyadav%40gmail.com-EA4335?style=for-the-badge&logo=gmail&logoColor=white)](mailto:abhish3kkyadav@gmail.com)
-[![GitHub](https://img.shields.io/badge/GitHub-Abhish3k--Yadav-181717?style=for-the-badge&logo=github&logoColor=white)](https://github.com/Abhish3k-Yadav)
+**Building useful things with code.💞💞**
 
 </div>
