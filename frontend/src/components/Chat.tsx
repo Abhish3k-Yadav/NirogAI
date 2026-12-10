@@ -15,6 +15,7 @@ import {
   HINDI_STARTER_SUGGESTIONS,
 } from '../chatSuggestions';
 import { ChatLanguage, getSmartFallback, UI_COPY } from '../i18n';
+import { getSpecialtyEmoji } from '../doctorPresentation';
 
 function getSavedLanguage(): ChatLanguage {
   try {
@@ -51,6 +52,7 @@ export const Chat: React.FC = () => {
   const [showScrollBtn, setShowScrollBtn] = useState(false);
   const listRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const doctorDirectoryRef = useRef<HTMLDetailsElement | null>(null);
 
   async function loadDoctors() {
     setIsLoadingDoctors(true);
@@ -128,8 +130,7 @@ export const Chat: React.FC = () => {
   }, [copy.welcome, language]);
 
   useEffect(() => {
-    // Auto-scroll to bottom when new messages arrive
-    if (listRef.current) {
+    if (listRef.current && (messages.length > 1 || showTyping)) {
       listRef.current.scrollTo({
         top: listRef.current.scrollHeight,
         behavior: 'smooth',
@@ -163,15 +164,15 @@ export const Chat: React.FC = () => {
   function toBackendHistory(msgs: ChatMessage[]): BackendChatMessage[] {
     return msgs
       .filter((m) => m.sender !== 'system')
+      .slice(-16)
       .map((m) => ({
         role: m.sender === 'user' ? 'user' : 'assistant',
-        content: m.text,
+        content: m.text.slice(-2000),
       }));
   }
 
-  async function onSend(e: React.FormEvent) {
-    e.preventDefault();
-    const text = input.trim();
+  async function sendMessage(messageText: string) {
+    const text = messageText.trim();
     if (!text || isSending) return;
 
     const userMsg: ChatMessage = {
@@ -224,21 +225,6 @@ export const Chat: React.FC = () => {
       setShowTyping(false);
       let errorMessage = getSmartFallback(text, language);
 
-      // Add specific error context if available
-      if (error instanceof Error) {
-        if (error.message.includes('timed out')) {
-          errorMessage =
-            language === 'hi'
-              ? '⏱️ अनुरोध का समय समाप्त हो गया। ' + errorMessage
-              : '⏱️ The request timed out. ' + errorMessage;
-        } else if (error.message.includes('multiple attempts')) {
-          errorMessage =
-            language === 'hi'
-              ? '🔄 कनेक्शन में समस्या हुई। ' + errorMessage
-              : '🔄 Connection issues detected. ' + errorMessage;
-        }
-      }
-
       const fallbackReply: ChatMessage = {
         id: crypto.randomUUID(),
         sender: 'assistant',
@@ -253,6 +239,27 @@ export const Chat: React.FC = () => {
     } finally {
       setIsSending(false);
     }
+  }
+
+  async function onSend(e: React.FormEvent) {
+    e.preventDefault();
+    await sendMessage(input);
+  }
+
+  function selectDoctor(name: string) {
+    const selectedDoctor = doctors.find(
+      (doctor) =>
+        doctor.name.replace(/\s+/g, ' ').trim().toLowerCase() ===
+        name.replace(/\s+/g, ' ').trim().toLowerCase()
+    );
+    if (!selectedDoctor || isSending) return;
+
+    const request =
+      language === 'hi'
+        ? `मुझे ${selectedDoctor.name} के साथ अपॉइंटमेंट चाहिए।`
+        : `I'd like an appointment with ${selectedDoctor.name}.`;
+    if (doctorDirectoryRef.current) doctorDirectoryRef.current.open = false;
+    void sendMessage(request);
   }
 
   const handleKeyPress = (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -314,7 +321,7 @@ export const Chat: React.FC = () => {
             </button>
           </div>
         </header>
-        <details className="doctor-directory">
+        <details className="doctor-directory" ref={doctorDirectoryRef}>
           <summary>{copy.doctorList}</summary>
           {isLoadingDoctors ? (
             <p>{language === 'hi' ? 'सूची लोड हो रही है…' : 'Loading doctor list…'}</p>
@@ -327,10 +334,30 @@ export const Chat: React.FC = () => {
             <p>{copy.noDoctors}</p>
           ) : (
             <ul>
-              {doctors.map((doctor) => (
+              {doctors.map((doctor, index) => (
                 <li key={doctor.name}>
-                  <strong>{doctor.name}</strong>
-                  <span>{doctor.specialty}</span>
+                  <button
+                    type="button"
+                    className="doctor-directory__option"
+                    disabled={isSending}
+                    aria-label={
+                      language === 'hi'
+                        ? `${doctor.name}, ${doctor.specialty} चुनें`
+                        : `Select ${doctor.name}, ${doctor.specialty}`
+                    }
+                    onClick={() => selectDoctor(doctor.name)}
+                  >
+                    <span className="doctor-directory__number">
+                      {String(index + 1).padStart(2, '0')}
+                    </span>
+                    <span className="doctor-directory__icon" aria-hidden="true">
+                      {getSpecialtyEmoji(doctor.specialty)}
+                    </span>
+                    <span className="doctor-directory__details">
+                      <strong>{doctor.name}</strong>
+                      <span>{doctor.specialty}</span>
+                    </span>
+                  </button>
                 </li>
               ))}
             </ul>
@@ -374,7 +401,14 @@ export const Chat: React.FC = () => {
                     </span>
                   </div>
                 )}
-                <MessageBubble message={m} position={position} language={language} />
+                <MessageBubble
+                  message={m}
+                  position={position}
+                  language={language}
+                  doctorNames={doctors.map((doctor) => doctor.name)}
+                  onSelectDoctor={selectDoctor}
+                  disabled={isSending}
+                />
               </React.Fragment>
             );
           })}
@@ -401,18 +435,7 @@ export const Chat: React.FC = () => {
                   key={qr}
                   type="button"
                   className="qr-btn"
-                  onClick={() => {
-                    if (isSending) return;
-                    setInput(qr);
-                    setQuickReplies([]);
-                    // Auto send
-                    setTimeout(() => {
-                      if (inputRef.current) {
-                        inputRef.current.focus();
-                        inputRef.current.form?.requestSubmit();
-                      }
-                    }, 10);
-                  }}
+                  onClick={() => void sendMessage(qr)}
                 >
                   {qr}
                 </button>

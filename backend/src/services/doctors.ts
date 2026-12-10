@@ -63,6 +63,9 @@ export function findClinicDoctor(
   const normalize = (value: string) =>
     value
       .trim()
+      .replace(/^\s*(?:[•*-]|\d+[.)])\s*/, '')
+      .replace(/\*\*|__|`/g, '')
+      .replace(/\s*\([^)]*\)\s*$/, '')
       .replace(/^dr\.?\s*/i, '')
       .replace(/\s+/g, ' ')
       .toLocaleLowerCase('en-IN');

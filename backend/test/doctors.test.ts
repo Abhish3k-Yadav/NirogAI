@@ -25,6 +25,14 @@ test('requires a valid real roster and matches doctor names canonically', () => 
     () => {
       const roster = getDoctorRoster();
       assert.equal(findClinicDoctor('kavita rao', roster)?.name, 'Dr. Kavita Rao');
+      assert.equal(
+        findClinicDoctor('Dr. Kavita Rao** (Cardiology)', roster)?.name,
+        'Dr. Kavita Rao'
+      );
+      assert.equal(
+        findClinicDoctor('1. **Dr. Kavita Rao** (Cardiology)', roster)?.name,
+        'Dr. Kavita Rao'
+      );
       assert.equal(findClinicDoctor('Dr. Other Doctor', roster), undefined);
     }
   );
@@ -54,9 +62,9 @@ test('prompt uses only the configured roster and honors Hindi selection', () => 
   assert.match(prompt, /NirogAI \(निरोग AI\)/);
   assert.match(
     prompt,
-    /Namaste! Main NirogAI hoon, aapka AI health assistant\./
+    /नमस्ते, मैं NirogAI हूँ। मैं स्वास्थ्य जानकारी और अपॉइंटमेंट में मदद कर सकता हूँ/
   );
-  assert.match(prompt, /Reply in Hindi using Devanagari/);
+  assert.match(prompt, /Reply in simple, natural Hindi using Devanagari/);
   assert.match(prompt, /Dr\. Kavita Rao: Cardiology/);
   assert.doesNotMatch(prompt, /Dr\. Meera Iyer/);
 

@@ -7,17 +7,67 @@ import {
   ChatMessage,
 } from '../types.js';
 import {
-  SYSTEM_PROMPT,
   buildSystemPrompt,
   chatWithLLM,
+  getLlmTimeoutMs,
+  isRetryableGeminiError,
+  resolveGeminiModels,
   toGeminiContents,
+  type LlmResult,
 } from '../services/llm.js';
-import { checkAvailability, createAppointment } from '../services/calendar.js';
-import { saveAppointment, saveChatMessage } from '../services/database.js';
-import { sendAppointmentNotifications } from '../services/email.js';
+import {
+  createBookingConfirmation,
+  formatDoctorRosterReply,
+  getEmailTurnBookingConfirmation,
+} from '../services/chatFlow.js';
+import { reserveGeminiRequest } from '../services/geminiQuota.js';
+import {
+  appointmentLocalTimeToIso,
+  checkAvailability,
+  createAppointment,
+  deleteAppointmentEvent,
+  updateAppointmentEventTime,
+} from '../services/calendar.js';
+import {
+  createPersistedAppointment,
+  findAppointmentForReschedule,
+  reschedulePersistedAppointment,
+  saveChatMessage,
+} from '../services/database.js';
+import {
+  sendAppointmentNotifications,
+  sendAppointmentRescheduledNotification,
+} from '../services/email.js';
 import { findClinicDoctor, getDoctorRoster } from '../services/doctors.js';
 
 export const chatRouter = Router();
+
+const CHAT_HISTORY_RETRY_COOLDOWN_MS = 60_000;
+let chatHistoryRetryAt = 0;
+let chatHistorySaveInFlight: Promise<void> | null = null;
+
+async function persistChatMessageBestEffort(
+  sessionId: string,
+  role: string,
+  content: string
+): Promise<void> {
+  if (Date.now() < chatHistoryRetryAt) return;
+  if (chatHistorySaveInFlight) return chatHistorySaveInFlight;
+
+  chatHistorySaveInFlight = saveChatMessage(sessionId, role, content);
+  try {
+    await chatHistorySaveInFlight;
+    chatHistoryRetryAt = 0;
+  } catch (error) {
+    chatHistoryRetryAt = Date.now() + CHAT_HISTORY_RETRY_COOLDOWN_MS;
+    console.warn(
+      'Chat history could not be saved:',
+      error instanceof Error ? error.message : 'Unknown database error'
+    );
+  } finally {
+    chatHistorySaveInFlight = null;
+  }
+}
 
 // Normalize assistant text for consistent spacing, capitalization, and punctuation.
 function normalizeAssistantText(text: string): string {
@@ -34,6 +84,16 @@ function normalizeAssistantText(text: string): string {
     t += '.';
   }
   return t;
+}
+
+function normalizeAssistantReply(
+  text: string,
+  doctorRoster: ReturnType<typeof getDoctorRoster>,
+  language: ChatLanguage
+): string {
+  return normalizeAssistantText(
+    formatDoctorRosterReply(text, doctorRoster, language) ?? text
+  );
 }
 
 function formatDate(dateStr: string, language: ChatLanguage): string {
@@ -63,11 +123,60 @@ function formatTime(timeStr: string): string {
   }
 }
 
+function formatIsoTime(value: string, language: ChatLanguage): string {
+  return new Date(value).toLocaleTimeString(
+    language === 'hi' ? 'hi-IN' : 'en-IN',
+    {
+      timeZone: 'Asia/Kolkata',
+      hour: 'numeric',
+      minute: '2-digit',
+    }
+  );
+}
+
+function hasConfirmedReschedule(
+  history: ChatMessage[],
+  userMessage: string,
+  date: string,
+  time: string,
+  language: ChatLanguage
+): boolean {
+  const confirmation = /^(?:yes|yes,? please|yes,? reschedule|confirm(?: it)?|go ahead|proceed|that'?s correct|that is correct|हाँ|हां|जी हाँ|जी हां|पुष्टि करें|बदल दें)[.! ]*$/i;
+  if (!confirmation.test(userMessage.trim())) return false;
+
+  const lastAssistant = [...history]
+    .reverse()
+    .find((message) => message.role === 'assistant')?.content;
+  if (!lastAssistant) return false;
+
+  const confirmationPrompt =
+    /confirm|reschedul|would you like me to|reply yes|पुष्टि|बदल दें/i;
+  return (
+    confirmationPrompt.test(lastAssistant) &&
+    lastAssistant.includes(formatDate(date, language)) &&
+    lastAssistant.toLowerCase().includes(formatTime(time).toLowerCase())
+  );
+}
+
 function isNonEmptyString(value: unknown, maxLength = 200): value is string {
   return (
     typeof value === 'string' &&
     value.trim().length > 0 &&
     value.trim().length <= maxLength
+  );
+}
+
+function isValidChatHistory(history: unknown): history is ChatMessage[] {
+  return (
+    Array.isArray(history) &&
+    history.length <= 40 &&
+    history.every(
+      (item) =>
+        item &&
+        (item.role === 'user' || item.role === 'assistant') &&
+        typeof item.content === 'string' &&
+        item.content.length <= 8000
+    )
   );
 }
 
@@ -105,17 +214,7 @@ chatRouter.post<unknown, ChatResponseBody, ChatRequestBody>(
     }
 
     // Validate history
-    if (
-      !Array.isArray(history) ||
-      history.length > 40 ||
-      history.some(
-        (item) =>
-          !item ||
-          !['user', 'assistant'].includes(item.role) ||
-          typeof item.content !== 'string' ||
-          item.content.length > 8000
-      )
-    ) {
+    if (!isValidChatHistory(history)) {
       return res.status(400).json({
         messages: [
           {
@@ -131,13 +230,32 @@ chatRouter.post<unknown, ChatResponseBody, ChatRequestBody>(
 
     try {
       const doctorRoster = getDoctorRoster();
-      await saveChatMessage(sessionId, 'user', message.trim());
-      const result = await chatWithLLM(
+      void persistChatMessageBestEffort(sessionId, 'user', message.trim());
+      const emailTurnConfirmation = getEmailTurnBookingConfirmation(
+        history,
+        message.trim(),
+        doctorRoster,
+        language
+      );
+      if (emailTurnConfirmation) {
+        const reply: ChatMessage = {
+          role: 'assistant',
+          content: normalizeAssistantText(emailTurnConfirmation),
+        };
+        void persistChatMessageBestEffort(
+          sessionId,
+          reply.role,
+          reply.content
+        );
+        return res.json({ messages: [reply] });
+      }
+
+      const result: LlmResult = await chatWithLLM(
         buildSystemPrompt(language, doctorRoster),
         history,
         message.trim(),
         {
-          timeoutMs: Number(process.env.LLM_TIMEOUT_MS || 20000),
+          timeoutMs: getLlmTimeoutMs(),
           language,
         }
       );
@@ -159,7 +277,7 @@ chatRouter.post<unknown, ChatResponseBody, ChatRequestBody>(
                   content:
                     language === 'hi'
                       ? 'उपलब्धता जाँचने के लिए डॉक्टर का नाम और तारीख दोनों बताएं।'
-                      : 'I need both a doctor name and date to check availability. Please provide both details.',
+                      : 'Please share a doctor and date.',
                 });
                 continue;
               }
@@ -171,11 +289,11 @@ chatRouter.post<unknown, ChatResponseBody, ChatRequestBody>(
                   content:
                     doctorRoster.length === 0
                       ? language === 'hi'
-                        ? 'क्लिनिक की डॉक्टर सूची अभी सेट नहीं की गई है। कृपया सूची के लिए क्लिनिक से संपर्क करें।'
-                        : 'The clinic doctor list has not been configured yet. Please contact the clinic for its current doctor list.'
+                        ? 'क्लिनिक की डॉक्टर सूची अभी उपलब्ध नहीं है। कृपया क्लिनिक से संपर्क करें।'
+                        : 'The clinic doctor list is not available. Please contact the clinic.'
                       : language === 'hi'
-                        ? 'कृपया क्लिनिक की उपलब्ध डॉक्टर सूची में से डॉक्टर का नाम चुनें।'
-                        : 'Please choose a doctor from the clinic’s configured doctor list.',
+                        ? 'कृपया क्लिनिक की डॉक्टर सूची से नाम चुनें।'
+                        : 'Choose a doctor from the clinic list.',
                 });
                 continue;
               }
@@ -191,8 +309,8 @@ chatRouter.post<unknown, ChatResponseBody, ChatRequestBody>(
                   role: 'assistant',
                   content:
                     language === 'hi'
-                      ? `${formattedDate} को ${clinicDoctor.name} के लिए कोई खाली समय नहीं है। क्या आप कोई दूसरी भविष्य की तारीख देखना चाहेंगे?`
-                      : `${clinicDoctor.name} doesn't have any open slots on ${formattedDate} (India time). Would you like to try another future date?`,
+                      ? `${formattedDate} को ${clinicDoctor.name} के लिए समय उपलब्ध नहीं है। दूसरी तारीख देखें?`
+                      : `No open times for ${clinicDoctor.name} on ${formattedDate} (IST). Try another date?`,
                 });
               } else {
                 // Show at most 6 spaced slots (first 3 and last 3 if many)
@@ -207,10 +325,8 @@ chatRouter.post<unknown, ChatResponseBody, ChatRequestBody>(
                   role: 'assistant',
                   content:
                     language === 'hi'
-                      ? `${formattedDate} को ${clinicDoctor.name} के लिए उपलब्ध समय: ${formattedSlots}। कृपया इनमें से एक समय चुनें। अगर कोई समय सही न हो, तो दूसरी तारीख पूछें।`
-                      : `Here are available times for ${clinicDoctor.name} on ${formattedDate}: ${formattedSlots}. Please pick one (e.g., "${formatTime(
-                          displaySlots[0]
-                        )}"). If none work, ask for another date.`,
+                      ? `${formattedDate} को ${clinicDoctor.name} के समय: ${formattedSlots}। कृपया एक समय चुनें।`
+                      : `${clinicDoctor.name} is available on ${formattedDate} (IST): ${formattedSlots}. Please choose a time.`,
                 });
               }
             } else if (call.name === 'create_appointment') {
@@ -233,8 +349,8 @@ chatRouter.post<unknown, ChatResponseBody, ChatRequestBody>(
                   role: 'assistant',
                   content:
                     language === 'hi'
-                      ? 'अपॉइंटमेंट बुक करने के लिए आपका नाम, ईमेल, डॉक्टर का नाम, तारीख और समय चाहिए। कृपया सभी जानकारी दें।'
-                      : 'I need your name, email, doctor preference, date, and time to book the appointment. Please provide all the required information.',
+                      ? 'बुकिंग की कुछ जानकारी बाकी है। कृपया छूटी हुई जानकारी दें।'
+                      : 'Some booking details are missing. Please share the missing information.',
                 });
                 continue;
               }
@@ -247,8 +363,8 @@ chatRouter.post<unknown, ChatResponseBody, ChatRequestBody>(
                   role: 'assistant',
                   content:
                     language === 'hi'
-                      ? 'अपॉइंटमेंट की पुष्टि के लिए कृपया एक मान्य ईमेल पता दें।'
-                      : 'Please provide a valid email address for the appointment confirmation.',
+                      ? 'कृपया सही ईमेल पता दें।'
+                      : 'Please enter a valid email address.',
                 });
                 continue;
               }
@@ -261,51 +377,54 @@ chatRouter.post<unknown, ChatResponseBody, ChatRequestBody>(
                   content:
                     doctorRoster.length === 0
                       ? language === 'hi'
-                        ? 'क्लिनिक की डॉक्टर सूची अभी सेट नहीं की गई है। बुकिंग के लिए कृपया क्लिनिक से संपर्क करें।'
-                        : 'The clinic doctor list has not been configured yet. Please contact the clinic before booking.'
+                        ? 'क्लिनिक की डॉक्टर सूची उपलब्ध नहीं है। कृपया क्लिनिक से संपर्क करें।'
+                        : 'The clinic doctor list is not available. Please contact the clinic.'
                       : language === 'hi'
-                        ? 'कृपया क्लिनिक की उपलब्ध डॉक्टर सूची में से डॉक्टर का नाम चुनें।'
-                        : 'Please choose a doctor from the clinic’s configured doctor list.',
+                        ? 'कृपया क्लिनिक की डॉक्टर सूची से नाम चुनें।'
+                        : 'Choose a doctor from the clinic list.',
                 });
                 continue;
               }
               const normalizedDoctor = clinicDoctor.name;
-              const event = await createAppointment({
-                name: normalizedName,
-                email: normalizedEmail,
-                doctor: normalizedDoctor,
-                date: date.trim(),
-                time: time.trim(),
-              });
-              let recordSaved = true;
-              try {
-                await saveAppointment({
-                  id: event.id,
+              const normalizedDate = date.trim();
+              const normalizedTime = time.trim();
+              const start = appointmentLocalTimeToIso(
+                normalizedDate,
+                normalizedTime
+              );
+              const end = new Date(
+                new Date(start).getTime() + 30 * 60 * 1000
+              ).toISOString();
+              const event = await createPersistedAppointment(
+                {
                   name: normalizedName,
                   email: normalizedEmail,
                   doctor: normalizedDoctor,
-                  start: event.start,
-                  end: event.end,
-                });
-              } catch (databaseError) {
-                recordSaved = false;
-                console.error(
-                  'Calendar booking succeeded but appointment persistence failed:',
-                  databaseError instanceof Error
-                    ? databaseError.message
-                    : 'Unknown database error'
-                );
-              }
+                  start,
+                  end,
+                },
+                () =>
+                  createAppointment({
+                    name: normalizedName,
+                    email: normalizedEmail,
+                    doctor: normalizedDoctor,
+                    date: normalizedDate,
+                    time: normalizedTime,
+                  }),
+                deleteAppointmentEvent
+              );
               let emailStatus:
                 | { patientSent: boolean; clinicSent: boolean }
                 | null = null;
               try {
                 emailStatus = await sendAppointmentNotifications({
+                  id: event.id,
+                  referenceId: event.referenceId,
                   name: normalizedName,
                   email: normalizedEmail,
                   doctor: normalizedDoctor,
                   start: event.start,
-                  reference: event.id,
+                  end: event.end,
                 });
               } catch (emailError) {
                 console.error(
@@ -315,38 +434,185 @@ chatRouter.post<unknown, ChatResponseBody, ChatRequestBody>(
               }
               const formattedDate = formatDate(date, language);
               const formattedTime = formatTime(time);
-              const bookingReference =
-                language === 'hi'
-                  ? `(संदर्भ: ${event.id})`
-                  : `(Ref: ${event.id})`;
-              const persistenceNotice = recordSaved
-                ? ''
+              const patientEmailStatus = emailStatus?.patientSent
+                ? language === 'hi'
+                  ? 'पुष्टि ईमेल भेजा गया।'
+                  : 'Confirmation email sent.'
                 : language === 'hi'
-                  ? ' क्लिनिक डेटाबेस अपडेट नहीं हो सका। कृपया यह संदर्भ संख्या सुरक्षित रखें और क्लिनिक से संपर्क करें।'
-                  : ' The clinic could not update its database record, so please keep this reference and contact the clinic.';
+                  ? 'पुष्टि ईमेल नहीं भेजा जा सका।'
+                  : 'Confirmation email could not be sent.';
+              const clinicEmailStatus = emailStatus?.clinicSent
+                ? language === 'hi'
+                  ? 'क्लिनिक को सूचना भेजी गई।'
+                  : 'Clinic notified.'
+                : language === 'hi'
+                  ? 'क्लिनिक को सूचना नहीं भेजी जा सकी।'
+                  : 'Clinic notification could not be sent.';
 
               replies.push({
                 role: 'assistant',
                 content:
                   language === 'hi'
-                    ? `आपका अपॉइंटमेंट ${normalizedDoctor} के साथ ${formattedDate} को ${formattedTime} IST पर कन्फर्म है। ${
-                        emailStatus?.patientSent
-                          ? `पुष्टि ईमेल ${normalizedEmail} पर भेज दिया गया है।`
-                          : 'आपको पुष्टि ईमेल नहीं भेजा जा सका।'
-                      } ${
-                        emailStatus?.clinicSent
-                          ? 'क्लिनिक को भी सूचना भेज दी गई है।'
-                          : 'क्लिनिक को ईमेल सूचना भेजने में समस्या हुई।'
-                      } ${bookingReference}${persistenceNotice}`
-                    : `Your appointment is confirmed with ${normalizedDoctor} at ${formattedTime} on ${formattedDate} IST. ${
-                        emailStatus?.patientSent
-                          ? `A confirmation email has been sent to ${normalizedEmail}.`
-                          : `I couldn't send a confirmation email to ${normalizedEmail}.`
-                      } ${
-                        emailStatus?.clinicSent
-                          ? 'The clinic has also been notified.'
-                          : 'The clinic email notification could not be sent.'
-                      } ${bookingReference}${persistenceNotice}`,
+                    ? `${normalizedDoctor} के साथ ${formattedDate}, ${formattedTime} IST पर अपॉइंटमेंट बुक हुई। संदर्भ: ${event.referenceId}। ${patientEmailStatus} ${clinicEmailStatus}`
+                    : `Booked: ${normalizedDoctor}, ${formattedDate} at ${formattedTime} IST. Ref: ${event.referenceId}. ${patientEmailStatus} ${clinicEmailStatus}`,
+              });
+            } else if (call.name === 'find_appointment') {
+              const { referenceId, email } = call.arguments as {
+                referenceId: string;
+                email: string;
+              };
+
+              if (
+                !isNonEmptyString(referenceId, 256) ||
+                !isNonEmptyString(email, 254) ||
+                !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())
+              ) {
+                replies.push({
+                  role: 'assistant',
+                  content:
+                    language === 'hi'
+                      ? 'अपॉइंटमेंट खोजने के लिए बुकिंग संदर्भ और उसी बुकिंग का ईमेल दोनों दें।'
+                      : 'To find the booking, provide both its reference ID and the email used when booking.',
+                });
+                continue;
+              }
+
+              const appointment = await findAppointmentForReschedule(
+                referenceId.trim(),
+                email.trim()
+              );
+              replies.push({
+                role: 'assistant',
+                content: appointment
+                  ? language === 'hi'
+                    ? `आपकी अपॉइंटमेंट: ${appointment.doctor}, ${formatDate(appointment.start, language)} को ${formatIsoTime(appointment.start, language)} IST। नई तारीख और समय क्या होगा?`
+                    : `Found your appointment: ${appointment.doctor}, ${formatDate(appointment.start, language)} at ${formatIsoTime(appointment.start, language)} IST. What new date and time would you like?`
+                  : language === 'hi'
+                    ? 'इन विवरणों से अपॉइंटमेंट नहीं मिली। संदर्भ और ईमेल जाँचें या क्लिनिक से संपर्क करें।'
+                    : 'No confirmed appointment matches those details. Check the reference and email, or contact the clinic.',
+              });
+            } else if (call.name === 'reschedule_appointment') {
+              const { referenceId, email, date, time } = call.arguments as {
+                referenceId: string;
+                email: string;
+                date: string;
+                time: string;
+              };
+
+              if (
+                !isNonEmptyString(referenceId, 256) ||
+                !isNonEmptyString(email, 254) ||
+                !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()) ||
+                !isNonEmptyString(date, 10) ||
+                !isNonEmptyString(time, 5)
+              ) {
+                replies.push({
+                  role: 'assistant',
+                  content:
+                    language === 'hi'
+                      ? 'बदलाव के लिए बुकिंग संदर्भ, वही ईमेल, नई तारीख और समय दें।'
+                      : 'Please provide the booking reference, booking email, new date, and time.',
+                });
+                continue;
+              }
+
+              const normalizedEmail = email.trim();
+              const normalizedDate = date.trim();
+              const normalizedTime = time.trim();
+              const appointment = await findAppointmentForReschedule(
+                referenceId.trim(),
+                normalizedEmail
+              );
+              if (!appointment) {
+                replies.push({
+                  role: 'assistant',
+                  content:
+                    language === 'hi'
+                      ? 'इन विवरणों से अपॉइंटमेंट नहीं मिली। कोई बदलाव नहीं हुआ। क्लिनिक से संपर्क करें।'
+                      : 'No confirmed appointment matches those details. Nothing changed. Please contact the clinic.',
+                });
+                continue;
+              }
+
+              const start = appointmentLocalTimeToIso(
+                normalizedDate,
+                normalizedTime
+              );
+              const end = new Date(
+                new Date(start).getTime() + 30 * 60 * 1000
+              ).toISOString();
+              const slots = await checkAvailability({
+                doctor: appointment.doctor,
+                date: normalizedDate,
+              });
+              if (!slots.includes(normalizedTime)) {
+                const alternatives = slots
+                  .slice(0, 6)
+                  .map(formatTime)
+                  .join(', ');
+                replies.push({
+                  role: 'assistant',
+                  content:
+                    slots.length > 0
+                      ? language === 'hi'
+                        ? `${normalizedDate} को यह समय उपलब्ध नहीं है। विकल्प: ${alternatives}। एक समय चुनें।`
+                        : `That time is unavailable. Choose from ${alternatives} on ${formatDate(normalizedDate, language)}.`
+                      : language === 'hi'
+                        ? 'इस तारीख को समय उपलब्ध नहीं है। दूसरी तारीख चुनें।'
+                        : `No open times on ${formatDate(normalizedDate, language)}. Choose another date.`,
+                });
+                continue;
+              }
+
+              if (
+                !hasConfirmedReschedule(
+                  history,
+                  message.trim(),
+                  normalizedDate,
+                  normalizedTime,
+                  language
+                )
+              ) {
+                replies.push({
+                  role: 'assistant',
+                  content:
+                    language === 'hi'
+                      ? `पुष्टि करें: ${appointment.doctor} की अपॉइंटमेंट ${formatDate(appointment.start, language)} ${formatIsoTime(appointment.start, language)} से ${formatDate(normalizedDate, language)} ${formatTime(normalizedTime)} IST पर बदलें? “हाँ, बदल दें” लिखें। अभी बदलाव नहीं हुआ।`
+                      : `Confirm: move ${appointment.doctor} from ${formatDate(appointment.start, language)} at ${formatIsoTime(appointment.start, language)} to ${formatDate(normalizedDate, language)} at ${formatTime(normalizedTime)} IST. Reply "Yes, reschedule". Nothing has changed yet.`,
+                });
+                continue;
+              }
+
+              const updatedAppointment = await reschedulePersistedAppointment(
+                {
+                  referenceId: appointment.id,
+                  email: normalizedEmail,
+                  start,
+                  end,
+                },
+                (current, newStart, newEnd) =>
+                  updateAppointmentEventTime(
+                    current.id,
+                    newStart,
+                    newEnd
+                  ),
+                (current) =>
+                  updateAppointmentEventTime(
+                    current.id,
+                    current.start,
+                    current.end
+                  )
+              );
+              const updateEmailSent =
+                await sendAppointmentRescheduledNotification(
+                  updatedAppointment
+                );
+              replies.push({
+                role: 'assistant',
+                content:
+                  language === 'hi'
+                    ? `अपॉइंटमेंट ${formatDate(updatedAppointment.start, language)} को ${formatIsoTime(updatedAppointment.start, language)} IST पर बदल गई। संदर्भ: ${updatedAppointment.referenceId}। ${updateEmailSent ? 'ईमेल अपडेट भेजा गया।' : 'ईमेल नहीं भेजा जा सका; नया समय नोट करें।'}`
+                    : `Rescheduled: ${formatDate(updatedAppointment.start, language)} at ${formatIsoTime(updatedAppointment.start, language)} IST. Ref: ${updatedAppointment.referenceId}. ${updateEmailSent ? 'Update email sent.' : 'Update email failed; save the new time.'}`,
               });
             }
           } catch (toolError) {
@@ -355,75 +621,83 @@ chatRouter.post<unknown, ChatResponseBody, ChatRequestBody>(
               toolError instanceof Error ? toolError.message : 'Unknown error'
             );
 
-            // Provide specific error messages based on the error type
-            let errorMessage = '';
+            let errorMessage: string;
             if (call.name === 'check_availability') {
-              errorMessage =
-                'I encountered an issue while checking doctor availability. ';
-              if (toolError instanceof Error) {
-                if (toolError.message.includes('not configured')) {
-                  errorMessage =
-                    'The clinic calendar is not configured yet. Please contact the clinic administrator.';
-                } else if (toolError.message.includes('past date')) {
-                  errorMessage =
-                    'That date has already passed. Please choose a future date.';
-                } else if (toolError.message.includes('Calendar')) {
-                  errorMessage +=
-                    'Our calendar system is temporarily unavailable. Please try again in a few minutes.';
-                } else if (toolError.message.includes('authentication')) {
-                  errorMessage +=
-                    "There's a temporary issue with our booking system. Please contact our support team.";
-                } else {
-                  errorMessage +=
-                    'Please verify the doctor name and date format (YYYY-MM-DD), then try again.';
-                }
+              if (!(toolError instanceof Error)) {
+                errorMessage = 'I could not check availability. Please try again.';
+              } else if (toolError.message.includes('not configured')) {
+                errorMessage =
+                  'The clinic calendar is not set up. Please contact the clinic.';
+              } else if (toolError.message.includes('past date')) {
+                errorMessage = 'That date has passed. Choose a future date.';
+              } else if (toolError.message.includes('Calendar')) {
+                errorMessage =
+                  'The calendar is unavailable. Please try again shortly.';
+              } else if (toolError.message.includes('authentication')) {
+                errorMessage =
+                  'I cannot access the calendar. Please contact the clinic.';
               } else {
-                errorMessage += 'Please try again or contact our support team.';
+                errorMessage =
+                  'I could not check availability. Check the doctor and date, then try again.';
               }
             } else if (call.name === 'create_appointment') {
-              errorMessage =
-                'I encountered an issue while booking your appointment. ';
-              if (toolError instanceof Error) {
-                if (
-                  toolError.message.includes('Invalid date') ||
-                  toolError.message.includes('Invalid time')
-                ) {
-                  errorMessage +=
-                    'Please check your date (YYYY-MM-DD) and time (HH:MM) format and try again.';
-                } else if (
-                  toolError.message.includes(
-                    'Calendar service is temporarily busy'
-                  )
-                ) {
-                  errorMessage +=
-                    'Our calendar service is busy right now. Please try again in a few minutes.';
-                } else if (
-                  toolError.message.includes('authentication') ||
-                  toolError.message.includes('access denied')
-                ) {
-                  errorMessage +=
-                    "There's a temporary issue with the clinic's calendar access. Please contact the clinic.";
-                } else if (toolError.message.includes('Calendar not found')) {
-                  errorMessage +=
-                    "The clinic's calendar could not be found. Please contact the clinic administrator.";
-                } else if (toolError.message.includes('not configured')) {
-                  errorMessage =
-                    'The clinic calendar is not configured yet. Please contact the clinic administrator.';
-                } else if (toolError.message.includes('no longer available')) {
-                  errorMessage =
-                    'That time was just booked. Please check availability again and choose another slot.';
-                } else if (
-                  toolError.message.includes('must be in the future') ||
-                  toolError.message.includes('30-minute slot') ||
-                  toolError.message.includes('available between')
-                ) {
-                  errorMessage = `${toolError.message} All times are India Standard Time.`;
-                } else {
-                  errorMessage += 'Please verify your appointment details and try again.';
-                }
+              if (!(toolError instanceof Error)) {
+                errorMessage =
+                  'I could not confirm the booking. Please contact the clinic.';
+              } else if (
+                toolError.message.includes('Invalid date') ||
+                toolError.message.includes('Invalid time')
+              ) {
+                errorMessage = 'That date or time is invalid. Please check it.';
+              } else if (
+                toolError.message.includes('Calendar service is temporarily busy')
+              ) {
+                errorMessage = 'The calendar is busy. Please try again shortly.';
+              } else if (
+                toolError.message.includes('authentication') ||
+                toolError.message.includes('access denied') ||
+                toolError.message.includes('Calendar not found') ||
+                toolError.message.includes('not configured')
+              ) {
+                errorMessage =
+                  'The clinic calendar is unavailable. Please contact the clinic.';
+              } else if (toolError.message.includes('no longer available')) {
+                errorMessage =
+                  'That time was just booked. Please choose another available time.';
+              } else if (
+                toolError.message.includes('Database persistence is required') ||
+                toolError.message.includes('Appointment storage') ||
+                toolError.message.includes('could not be saved')
+              ) {
+                errorMessage =
+                  'The booking was not confirmed. Please contact the clinic before retrying.';
+              } else if (
+                toolError.message.includes('must be in the future') ||
+                toolError.message.includes('30-minute slot') ||
+                toolError.message.includes('available between')
+              ) {
+                errorMessage =
+                  'Choose a future 30-minute slot within clinic hours (IST).';
               } else {
-                errorMessage +=
-                  'Please verify all your information (name, email, doctor, date, time) and try again.';
+                errorMessage =
+                  'I could not confirm the booking. Check the details or contact the clinic.';
+              }
+            } else {
+              if (
+                toolError instanceof Error &&
+                toolError.message.includes('status could not be verified')
+              ) {
+                errorMessage =
+                  'The change may have completed, but I could not verify it. Please contact the clinic before trying again.';
+              } else if (
+                toolError instanceof Error &&
+                toolError.message.includes('Appointment storage is unavailable')
+              ) {
+                errorMessage =
+                  'I could not access appointment records. No change was made; please try again shortly.';
+              } else {
+                errorMessage =
+                  'I could not verify the change. No appointment was changed. Please contact the clinic.';
               }
             }
 
@@ -431,7 +705,14 @@ chatRouter.post<unknown, ChatResponseBody, ChatRequestBody>(
               role: 'assistant',
               content:
                 language === 'hi'
-                  ? `माफ़ कीजिए, ${call.name === 'check_availability' ? 'डॉक्टर की उपलब्धता जाँचने' : 'अपॉइंटमेंट बुक करने'} में समस्या हुई। कृपया जानकारी जाँचकर फिर कोशिश करें या क्लिनिक से संपर्क करें।`
+                  ? call.name === 'check_availability'
+                    ? 'उपलब्धता नहीं देख सका। कृपया थोड़ी देर बाद कोशिश करें।'
+                    : call.name === 'create_appointment'
+                      ? 'बुकिंग की पुष्टि नहीं हुई। क्लिनिक से संपर्क करें।'
+                      : toolError instanceof Error &&
+                          toolError.message.includes('status could not be verified')
+                        ? 'बदलाव पूरा हुआ हो सकता है, लेकिन इसकी पुष्टि नहीं हो सकी। दोबारा कोशिश करने से पहले क्लिनिक से संपर्क करें।'
+                        : 'अपॉइंटमेंट में बदलाव नहीं हुआ। क्लिनिक से संपर्क करें।'
                   : errorMessage,
             });
           }
@@ -439,28 +720,46 @@ chatRouter.post<unknown, ChatResponseBody, ChatRequestBody>(
 
         const normalizedReplies = replies.map((r) =>
             r.role === 'assistant'
-              ? { ...r, content: normalizeAssistantText(r.content) }
+              ? {
+                  ...r,
+                  content: normalizeAssistantReply(
+                    r.content,
+                    doctorRoster,
+                    language
+                  ),
+                }
               : r
           );
-        await Promise.all(
-          normalizedReplies.map((reply) =>
-            saveChatMessage(sessionId, reply.role, reply.content)
-          )
-        );
+        for (const reply of normalizedReplies) {
+          void persistChatMessageBestEffort(
+            sessionId,
+            reply.role,
+            reply.content
+          );
+        }
         return res.json({ messages: normalizedReplies });
       }
 
       // Return regular chat response
       const normalizedReplies = result.messages.map((r) =>
           r.role === 'assistant'
-            ? { ...r, content: normalizeAssistantText(r.content) }
+            ? {
+                ...r,
+                content: normalizeAssistantReply(
+                  r.content,
+                  doctorRoster,
+                  language
+                ),
+              }
             : r
         );
-      await Promise.all(
-        normalizedReplies.map((reply) =>
-          saveChatMessage(sessionId, reply.role, reply.content)
-        )
-      );
+      for (const reply of normalizedReplies) {
+        void persistChatMessageBestEffort(
+          sessionId,
+          reply.role,
+          reply.content
+        );
+      }
       return res.json({ messages: normalizedReplies });
     } catch (err) {
       console.error('Chat route error:', err);
@@ -507,9 +806,11 @@ Use a doctor name provided by the clinic.
 ${
             isQuotaError ? 'The AI service is temporarily busy.' : ''
 }`;
+        } else if (userMessage.includes('reschedule')) {
+          fallbackResponse =
+            'I could not verify or reschedule that appointment. I cannot confirm whether it was changed. Please contact the clinic before retrying.';
         } else if (
           userMessage.includes('cancel') ||
-          userMessage.includes('reschedule') ||
           userMessage.includes('change')
         ) {
           fallbackResponse = `I can't change or cancel appointments in chat yet. Please contact your clinic directly and include your appointment reference number.
@@ -553,7 +854,11 @@ ${
       }
 
       const fallbackMessage = normalizeAssistantText(fallbackResponse);
-      await saveChatMessage(sessionId, 'assistant', fallbackMessage);
+      void persistChatMessageBestEffort(
+        sessionId,
+        'assistant',
+        fallbackMessage
+      );
       return res.status(500).json({
         messages: [
           {
@@ -569,11 +874,17 @@ ${
 // Streaming endpoint using Server-Sent Events (SSE)
 chatRouter.post('/stream', async (req, res) => {
   try {
-    const { message, history = [] } = (req.body ?? {}) as ChatRequestBody;
+    const {
+      message,
+      history = [],
+      language = 'en',
+    } = (req.body ?? {}) as ChatRequestBody;
     if (
       !message ||
       typeof message !== 'string' ||
-      message.trim().length === 0
+      message.trim().length === 0 ||
+      message.trim().length > 1000 ||
+      !isValidChatHistory(history)
     ) {
       return res.status(400).end();
     }
@@ -596,35 +907,88 @@ chatRouter.post('/stream', async (req, res) => {
 
     const { GoogleGenerativeAI } = await import('@google/generative-ai');
     const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY as string);
-    const modelName = process.env.GEMINI_MODEL || 'gemini-1.5-flash';
-    const model = genAI.getGenerativeModel({
-      model: modelName,
-      tools: [{ functionDeclarations: [] as any }],
-      generationConfig: {
-        temperature: 0.5,
-        maxOutputTokens: 1024,
-      },
-    });
+    const models = resolveGeminiModels(
+      process.env.GEMINI_MODEL || process.env.GEMINI_PRIMARY_MODEL,
+      process.env.GEMINI_FALLBACK_MODEL
+    );
+    const doctorRoster = getDoctorRoster();
+    const systemInstruction = buildSystemPrompt(language, doctorRoster);
+    const contents = toGeminiContents(history, message.trim()) as any;
+    let hasWrittenText = false;
 
-    const streamResult = await model.generateContentStream({
-      contents: toGeminiContents(
-        SYSTEM_PROMPT,
-        history as any,
-        message.trim()
-      ) as any,
-    });
+    const streamModel = async (modelName: string) => {
+      reserveGeminiRequest(modelName);
+      const controller = new AbortController();
+      const timeoutMs = getLlmTimeoutMs();
+      const timeout = setTimeout(() => controller.abort(), timeoutMs);
+      try {
+        const model = genAI.getGenerativeModel({
+          model: modelName,
+          systemInstruction,
+          tools: [{ functionDeclarations: [] as any }],
+          generationConfig: { maxOutputTokens: 512 },
+        });
+        const result = await model.generateContentStream(
+          { contents },
+          { signal: controller.signal }
+        );
+        for await (const chunk of (result as any).stream) {
+          const text = chunk.text?.() ?? '';
+          if (text) {
+            hasWrittenText = true;
+            res.write(`data: ${JSON.stringify({ delta: text })}\n\n`);
+          }
+        }
+      } catch (error) {
+        if (controller.signal.aborted) {
+          throw new Error(`LLM timeout after ${timeoutMs}ms`);
+        }
+        throw error;
+      } finally {
+        clearTimeout(timeout);
+      }
+    };
 
-    for await (const chunk of (streamResult as any).stream) {
-      const text = chunk.text?.() ?? '';
-      if (text) {
-        res.write(`data: ${JSON.stringify({ delta: text })}\n\n`);
+    try {
+      await streamModel(models.primary);
+    } catch (primaryError) {
+      if (
+        hasWrittenText ||
+        !isRetryableGeminiError(primaryError) ||
+        models.fallback.toLowerCase() === models.primary.toLowerCase()
+      ) {
+        throw primaryError;
+      }
+
+      const errorDetail =
+        primaryError instanceof Error
+          ? primaryError.message
+          : 'Unknown Gemini error';
+      console.warn(
+        `Gemini stream primary ${models.primary} failed: ${errorDetail}. Trying fallback ${models.fallback}.`
+      );
+      try {
+        await streamModel(models.fallback);
+      } catch (fallbackError) {
+        console.error(
+          `Gemini stream fallback ${models.fallback} failed:`,
+          fallbackError instanceof Error
+            ? fallbackError.message
+            : 'Unknown Gemini error'
+        );
+        res.write(
+          `data: ${JSON.stringify({ error: 'model_unavailable' })}\n\n`
+        );
+        return res.end();
       }
     }
-
     res.write('data: [DONE]\n\n');
     res.end();
   } catch (e) {
-    console.error('Streaming error:', e);
+    console.error(
+      'Streaming error:',
+      e instanceof Error ? e.message : 'Unknown streaming error'
+    );
     try {
       res.write(`data: ${JSON.stringify({ error: 'stream_error' })}\n\n`);
     } finally {

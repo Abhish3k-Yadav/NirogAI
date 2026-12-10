@@ -3,13 +3,13 @@ import { ChatLanguage } from './i18n';
 export const STARTER_SUGGESTIONS = [
   'Book an appointment',
   'Check doctor availability',
-  'Which languages can I use?',
+  'Reschedule an appointment',
 ];
 
 export const HINDI_STARTER_SUGGESTIONS = [
   'अपॉइंटमेंट बुक करें',
   'डॉक्टर की उपलब्धता जाँचें',
-  'मैं कौन-सी भाषा इस्तेमाल कर सकता हूँ?',
+  'अपॉइंटमेंट की तारीख या समय बदलें',
 ];
 
 export function getTomorrowDateInIndia(now: Date = new Date()): string {
@@ -37,56 +37,37 @@ export function getSuggestedReplies(
       ? HINDI_STARTER_SUGGESTIONS
       : STARTER_SUGGESTIONS;
   }
+
   const text = lastAssistant.toLowerCase();
-  const replies = new Set<string>();
+  const asksToChooseTime =
+    /pick one|choose (?:one|a time)|select (?:a )?(?:time|slot)|choose.*(?:time|slot)|समय चुनें|इनमें से एक समय चुनें/i.test(
+      text
+    );
+  if (asksToChooseTime) {
+    const slots = text.match(
+      /\b(?:1[0-2]|0?[1-9])(?::[0-5]\d)?\s?(?:a\.?m\.?|p\.?m\.?)\b/gi
+    );
+    if (slots?.length) {
+      return Array.from(
+        new Set(slots.map((slot) => slot.trim().toUpperCase()))
+      ).slice(0, 6);
+    }
+  }
 
   if (language === 'hi') {
-    if (text.includes('ईमेल')) replies.add('मेरा ईमेल क्यों चाहिए?');
-    if (text.includes('डॉक्टर') || text.includes('डॉक्टर का नाम')) {
-      replies.add('डॉक्टर की सूची दिखाएँ');
-      replies.add('उपलब्धता जाँचें');
+    if (/नाम बताएं|अपना नाम|ईमेल/.test(text)) return [];
+    if (/तारीख|दिनांक/.test(text)) {
+      return [getTomorrowDateInIndia(now), 'दूसरी तारीख चुनें'];
     }
-    if (text.includes('तारीख')) {
-      replies.add(getTomorrowDateInIndia(now));
-      replies.add('दूसरी तारीख चुनें');
-    }
-    if (text.includes('समय')) {
-      replies.add('16:00 IST');
-      replies.add('उपलब्ध समय दिखाएँ');
-    }
-    if (replies.size === 0 && text.endsWith('?')) {
-      replies.add('अपॉइंटमेंट बुक करें');
-      replies.add('उपलब्धता जाँचें');
-    }
-    return Array.from(replies).slice(0, 4);
+    return [];
   }
 
-  if (text.includes('email address') || text.includes('your email')) {
-    replies.add('Why do you need my email?');
+  if (/full name|your name|email address|your email/.test(text)) return [];
+  if (/which doctor|doctor(?:'s)? name/.test(text)) {
+    return ['View the clinic doctor list', 'I have a doctor in mind'];
   }
-  if (text.includes('which doctor') || text.includes('doctor name')) {
-    replies.add('I have a doctor in mind');
-    replies.add('How can I find the clinic’s doctor list?');
+  if (/date|which day/.test(text)) {
+    return [getTomorrowDateInIndia(now), 'Choose another date'];
   }
-  if (text.includes('date') || text.includes('which day')) {
-    replies.add(getTomorrowDateInIndia(now));
-    replies.add('I have a different date');
-  }
-  if (text.includes('time') || text.includes('slot')) {
-    replies.add('16:00 IST');
-    replies.add('Show me available times');
-  }
-  if (
-    replies.size === 0 &&
-    (text.includes('available times') || text.includes('availability'))
-  ) {
-    replies.add('Show me available times');
-    replies.add('Check another date');
-  }
-  if (replies.size === 0 && (text.includes('help') || text.endsWith('?'))) {
-    replies.add('Book an appointment');
-    replies.add('Check doctor availability');
-  }
-
-  return Array.from(replies).slice(0, 4);
+  return [];
 }

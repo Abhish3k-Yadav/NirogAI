@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "tsx watch src/server.ts",
     "build": "tsc -b",
-    "test": "tsx --test test/calendar.test.ts test/doctors.test.ts test/rateLimiter.test.ts",
+    "test": "tsx --test test/appointmentCalendar.test.ts test/calendar.test.ts test/chatFlow.test.ts test/database.test.ts test/doctors.test.ts test/email.test.ts test/geminiQuota.test.ts test/llm.test.ts test/rateLimiter.test.ts",
     "start": "node dist/server.js"
   },
   "dependencies": {
@@ -18,8 +18,7 @@
     "express": "^4.19.2",
     "googleapis": "^159.0.0",
     "helmet": "^8.1.0",
-    "pg": "^8.23.1",
-    "resend": "^6.42.0"
+    "pg": "^8.23.1"
   },
   "devDependencies": {
     "@types/compression": "^1.8.1",

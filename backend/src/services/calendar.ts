@@ -235,9 +235,10 @@ export async function createAppointment(
       );
     }
 
+    const doctorName = params.doctor.replace(/^dr\.?\s*/i, '').trim();
     const eventData = {
-      summary: `Medical Appointment - Dr. ${params.doctor}`,
-      description: `Patient: ${params.name}\nDoctor: Dr. ${params.doctor}\nDuration: 30 minutes`,
+      summary: `Medical Appointment - Dr. ${doctorName}`,
+      description: `Patient: ${params.name}\nDoctor: Dr. ${doctorName}\nDuration: 30 minutes`,
       start: { dateTime: startIso, timeZone: APPOINTMENT_TIME_ZONE },
       end: { dateTime: endIso, timeZone: APPOINTMENT_TIME_ZONE },
       reminders: {
@@ -267,14 +268,7 @@ export async function createAppointment(
 
     // Provide more specific error messages
     if (error instanceof Error) {
-      if (
-        error.message.includes('Domain-Wide Delegation') ||
-        error.message.includes('cannot invite attendees')
-      ) {
-        throw new Error(
-          'Appointment created successfully in our calendar system. You will be contacted separately with appointment confirmation.'
-        );
-      } else if (error.message.includes('Calendar usage limits exceeded')) {
+      if (error.message.includes('Calendar usage limits exceeded')) {
         throw new Error(
           'Calendar service is temporarily busy. Please try again in a few minutes.'
         );
@@ -309,5 +303,63 @@ export async function createAppointment(
         error instanceof Error ? error.message : 'Unknown error'
       }`
     );
+  }
+}
+
+export async function deleteAppointmentEvent(eventId: string): Promise<void> {
+  const calendarId = process.env.GOOGLE_CALENDAR_ID_PRIMARY;
+  if (!calendarId) {
+    throw new Error('Clinic calendar is not configured.');
+  }
+
+  const auth = await getAuthClient();
+  const calendar = google.calendar({ version: 'v3', auth });
+  try {
+    await calendar.events.delete({ calendarId, eventId });
+  } catch (error) {
+    const status =
+      typeof error === 'object' &&
+      error !== null &&
+      'code' in error &&
+      typeof error.code === 'number'
+        ? error.code
+        : undefined;
+    if (status !== 404) throw error;
+  }
+}
+
+export async function updateAppointmentEventTime(
+  eventId: string,
+  start: string,
+  end: string
+): Promise<void> {
+  const startTime = new Date(start).getTime();
+  const endTime = new Date(end).getTime();
+  if (!Number.isFinite(startTime) || !Number.isFinite(endTime) || endTime <= startTime) {
+    throw new Error('Invalid appointment time range.');
+  }
+
+  const calendarId = process.env.GOOGLE_CALENDAR_ID_PRIMARY;
+  if (!calendarId) {
+    throw new Error('Clinic calendar is not configured.');
+  }
+
+  const auth = await getAuthClient();
+  const calendar = google.calendar({ version: 'v3', auth });
+  try {
+    await calendar.events.patch({
+      calendarId,
+      eventId,
+      requestBody: {
+        start: { dateTime: start, timeZone: APPOINTMENT_TIME_ZONE },
+        end: { dateTime: end, timeZone: APPOINTMENT_TIME_ZONE },
+      },
+    });
+  } catch (error) {
+    console.error(
+      'Appointment calendar event could not be rescheduled:',
+      error instanceof Error ? error.message : 'Unknown calendar error'
+    );
+    throw new Error('The calendar could not update the appointment time.');
   }
 }

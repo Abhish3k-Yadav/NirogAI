@@ -4,13 +4,16 @@ import cors from 'cors';
 import compression from 'compression';
 import helmet from 'helmet';
 import { chatRouter } from './routes/chat.js';
+import { appointmentsRouter } from './routes/appointments.js';
 import { createRateLimiter } from './middleware/rateLimiter.js';
 import { getDoctorRoster } from './services/doctors.js';
+import { getEmailConfigurationError } from './services/email.js';
 import {
   checkDatabase,
   getAnalyticsCounts,
   initializeDatabase,
   isDatabaseConfigured,
+  isDatabaseInitialized,
   recordAnalyticsEvent,
 } from './services/database.js';
 
@@ -22,9 +25,14 @@ function validateEnvironment() {
     'GOOGLE_SERVICE_ACCOUNT_KEY_BASE64',
     'GOOGLE_CALENDAR_ID_PRIMARY',
     'DATABASE_URL',
-    'RESEND_API_KEY',
-    'EMAIL_FROM',
+    'EMAILJS_SERVICE_ID',
+    'EMAILJS_PUBLIC_KEY',
+    'EMAILJS_PRIVATE_KEY',
+    'EMAILJS_PATIENT_TEMPLATE_ID',
+    'EMAILJS_ADMIN_TEMPLATE_ID',
     'CLINIC_NOTIFICATION_EMAIL',
+    'BACKEND_PUBLIC_URL',
+    'ICS_SIGNING_SECRET',
     'DOCTOR_ROSTER_JSON',
   ];
 
@@ -51,6 +59,11 @@ function validateEnvironment() {
     }
   } else {
     console.log('✅ All required environment variables are present');
+  }
+
+  const emailConfigurationError = getEmailConfigurationError();
+  if (emailConfigurationError) {
+    console.warn(`⚠️  ${emailConfigurationError}`);
   }
 
   try {
@@ -110,7 +123,11 @@ app.use(express.urlencoded({ extended: true }));
 
 // Request logging middleware
 app.use((req, res, next) => {
-  console.log(`${new Date().toISOString()} - ${req.method} ${req.path}`);
+  const loggedPath = req.path.replace(
+    /^\/appointments\/calendar\/[^/]+\.ics$/,
+    '/appointments/calendar/[signed-token].ics'
+  );
+  console.log(`${new Date().toISOString()} - ${req.method} ${loggedPath}`);
   next();
 });
 
@@ -127,20 +144,17 @@ app.get('/health', (_req, res) => {
 // Readiness endpoint (can be extended with dependency checks)
 app.get('/ready', async (_req, res) => {
   try {
-    const databaseReady = isDatabaseConfigured()
+    const databaseConnected = isDatabaseConfigured()
       ? await checkDatabase()
       : false;
+    const databaseReady = databaseConnected && isDatabaseInitialized();
     const calendarConfigured = Boolean(
       process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL &&
         process.env.GOOGLE_SERVICE_ACCOUNT_KEY_BASE64 &&
         process.env.GOOGLE_CALENDAR_ID_PRIMARY
     );
     const rosterConfigured = getDoctorRoster().length > 0;
-    const emailConfigured = Boolean(
-      process.env.RESEND_API_KEY &&
-        process.env.EMAIL_FROM &&
-        process.env.CLINIC_NOTIFICATION_EMAIL
-    );
+    const emailConfigured = getEmailConfigurationError() === null;
     const ready =
       databaseReady &&
       calendarConfigured &&
@@ -148,7 +162,13 @@ app.get('/ready', async (_req, res) => {
       emailConfigured;
     res.status(ready ? 200 : 503).json({
       ready,
-      database: databaseReady ? 'connected' : 'not configured',
+      database: databaseReady
+        ? 'connected'
+        : isDatabaseConfigured()
+          ? databaseConnected
+            ? 'initializing'
+            : 'disconnected'
+          : 'not configured',
       calendar: calendarConfigured ? 'configured' : 'not configured',
       doctors: rosterConfigured ? 'configured' : 'not configured',
       email: emailConfigured ? 'configured' : 'not configured',
@@ -186,6 +206,7 @@ const rateLimiter = createRateLimiter(maxRequestsPerMinute, 60_000);
 // Keep the limiter before the chat router so both chat endpoints are covered.
 app.use(rateLimiter);
 app.use('/chat', chatRouter);
+app.use('/appointments', appointmentsRouter);
 
 // Basic analytics endpoints
 type AnalyticsEvent = { type: string; ts: number; meta?: Record<string, unknown> };
@@ -247,9 +268,37 @@ app.use(
 );
 
 const port = Number(process.env.PORT ?? 3002);
+const DATABASE_INITIALIZATION_RETRY_MS = 30_000;
+
+function logDatabaseInitializationFailure(error: unknown): void {
+  console.warn(
+    'PostgreSQL initialization failed; database-dependent features are unavailable until it reconnects:',
+    error instanceof Error ? error.message : 'Unknown database error'
+  );
+}
 
 async function startServer() {
-  await initializeDatabase();
+  const databaseConfigured = isDatabaseConfigured();
+  try {
+    await initializeDatabase();
+  } catch (error) {
+    logDatabaseInitializationFailure(error);
+
+    if (databaseConfigured) {
+      const retryTimer = setInterval(() => {
+        void initializeDatabase()
+          .then(() => {
+            if (isDatabaseInitialized()) {
+              clearInterval(retryTimer);
+              console.log('PostgreSQL initialization recovered');
+            }
+          })
+          .catch(logDatabaseInitializationFailure);
+      }, DATABASE_INITIALIZATION_RETRY_MS);
+      retryTimer.unref();
+    }
+  }
+
   app.listen(port, () => {
     console.log(`🚀 Server running on http://localhost:${port}`);
     console.log(`📋 Health check: http://localhost:${port}/health`);

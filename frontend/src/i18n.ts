@@ -3,10 +3,10 @@ export type ChatLanguage = 'en' | 'hi';
 export const UI_COPY = {
   en: {
     welcome:
-      "Namaste! I'm NirogAI, your AI health assistant. I can share general health information and help with appointment booking. How can I help you today?",
+      "Hi, I'm NirogAI. I can share general health information and help with clinic appointments. How can I help?",
     app: 'NirogAI healthcare assistant',
     composer: 'Message composer',
-    subtitle: 'Sehat ki baat, AI ke saath.',
+    subtitle: 'Health information & appointments',
     language: 'Language',
     theme: 'Toggle theme',
     online: 'Online',
@@ -15,14 +15,14 @@ export const UI_COPY = {
     conversation: 'Conversation messages',
     suggestions: 'Suggested replies',
     startWith: 'You can start with',
-    input: 'Ask about an appointment or doctor…',
+    input: 'Ask about booking, availability or rescheduling…',
     inputLabel: 'Type your message',
     send: 'Send message',
     sending: 'Sending message',
     offlineAssistant: 'Working in offline assistant mode',
     scroll: 'Scroll to latest messages',
-    footer: '© NirogAI · Sehat ki baat, AI ke saath.',
-    doctorList: 'Clinic doctor list',
+    footer: 'A clearer next step for your health.',
+    doctorList: 'Choose a doctor',
     noDoctors:
       'The clinic has not configured its doctor list yet. Please contact the clinic for current options.',
     doctorsUnavailable: 'Could not load the clinic doctor list.',
@@ -30,10 +30,10 @@ export const UI_COPY = {
   },
   hi: {
     welcome:
-      'Namaste! Main NirogAI hoon, aapka AI health assistant. Sehat se judi jaankari aur appointment booking mein main aapki madad kar sakta hoon.',
+      'नमस्ते, मैं NirogAI हूँ। मैं स्वास्थ्य जानकारी और क्लिनिक अपॉइंटमेंट में मदद कर सकता हूँ। बताइए, मैं क्या करूँ?',
     app: 'NirogAI (निरोग AI) स्वास्थ्य सहायक',
     composer: 'संदेश लिखने का स्थान',
-    subtitle: 'Sehat ki baat, AI ke saath.',
+    subtitle: 'स्वास्थ्य जानकारी और अपॉइंटमेंट',
     language: 'भाषा',
     theme: 'थीम बदलें',
     online: 'ऑनलाइन',
@@ -42,14 +42,14 @@ export const UI_COPY = {
     conversation: 'बातचीत के संदेश',
     suggestions: 'सुझाए गए जवाब',
     startWith: 'यहाँ से शुरू करें',
-    input: 'अपॉइंटमेंट या डॉक्टर के बारे में पूछें…',
+    input: 'बुकिंग, उपलब्धता या समय बदलने के बारे में पूछें…',
     inputLabel: 'अपना संदेश लिखें',
     send: 'संदेश भेजें',
     sending: 'संदेश भेजा जा रहा है',
     offlineAssistant: 'ऑफ़लाइन असिस्टेंट मोड में काम कर रहा है',
     scroll: 'नए संदेश तक जाएँ',
-    footer: '© NirogAI · Sehat ki baat, AI ke saath.',
-    doctorList: 'क्लिनिक के डॉक्टर',
+    footer: 'स्वास्थ्य के अगले कदम के लिए सरल मार्गदर्शन।',
+    doctorList: 'डॉक्टर चुनें',
     noDoctors:
       'क्लिनिक की डॉक्टर सूची अभी उपलब्ध नहीं है। विकल्पों के लिए कृपया क्लिनिक से संपर्क करें।',
     doctorsUnavailable: 'क्लिनिक की डॉक्टर सूची लोड नहीं हो सकी।',
@@ -61,32 +61,19 @@ export function getSmartFallback(
   userText: string,
   language: ChatLanguage
 ): string {
-  if (language === 'hi') {
-    return 'माफ़ कीजिए, अभी सर्वर से संपर्क नहीं हो सका। कृपया कुछ देर बाद फिर कोशिश करें। कोई अपॉइंटमेंट बुक नहीं हुआ है।';
-  }
+  const appointmentRequest =
+    language === 'hi'
+      ? /अपॉइंटमेंट|बुक|समय बदल|तारीख बदल|डॉक्टर की उपलब्धता/i.test(userText)
+      : /\b(book|booking|appointment|reschedule|availability)\b/i.test(
+          userText
+        );
 
-  const text = userText.toLowerCase();
-  if (
-    text.includes('book') ||
-    text.includes('schedule') ||
-    text.includes('appointment')
-  ) {
-    return "I'd be happy to help you book an appointment. Please share your full name, email, the doctor's name from the clinic list, and your preferred date and time.";
+  if (language === 'hi') {
+    return appointmentRequest
+      ? 'अभी अनुरोध की पुष्टि नहीं हो सकी। दोबारा कोशिश करने से पहले क्लिनिक से संपर्क करें।'
+      : 'अभी चैट सेवा से संपर्क नहीं हो सका। कृपया थोड़ी देर बाद फिर कोशिश करें।';
   }
-  if (
-    text.includes('available') ||
-    text.includes('availability') ||
-    text.includes('free') ||
-    text.includes('open')
-  ) {
-    return 'I can check availability. Please share the name of a doctor from the clinic list and your preferred date (YYYY-MM-DD).';
-  }
-  if (
-    text.includes('cancel') ||
-    text.includes('reschedule') ||
-    text.includes('change')
-  ) {
-    return 'I can’t change or cancel appointments in chat yet. Please contact your clinic directly and include your appointment reference number.';
-  }
-  return 'I can help you check a clinic doctor’s availability or book an appointment. Tell me what you need, and I’ll guide you through the next step.';
+  return appointmentRequest
+    ? "I couldn't verify that appointment request. Please contact the clinic before trying again."
+    : "I couldn't connect just now. Please try again shortly.";
 }
