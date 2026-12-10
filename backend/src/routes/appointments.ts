@@ -4,7 +4,6 @@ import {
   readIcsToken,
 } from '../services/appointmentCalendar.js';
 import { getAppointmentById } from '../services/database.js';
-
 export const appointmentsRouter = Router();
 
 appointmentsRouter.get('/calendar/:token.ics', async (req, res) => {
