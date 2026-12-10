@@ -495,7 +495,7 @@ The root `package.json` declares `MIT`, but there is no tracked `LICENSE` file. 
 
 <a id="author"></a>
 
-## ✨ Author
+## ✨ Author ✨
 
 <div align="center">
 
