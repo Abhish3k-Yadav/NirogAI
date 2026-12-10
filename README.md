@@ -153,72 +153,36 @@ The versions below are the ranges declared in the package manifests, not a claim
 
 All three npm lockfiles are tracked, so deployments should use `npm ci`. Two worthwhile maintenance improvements are to declare Node 20 in the backend package as well as the frontend, and to move backend `@types/pg` from runtime `dependencies` to `devDependencies` because it provides TypeScript declarations rather than runtime behavior. The repository has no tracked CI or automated dependency-update workflow; add dependency and integration checks before relying on unattended releases.
 
-## Repository layout
+## 📁 Repository Structure
 
-```text
+```
 NirogAI/
 ├── backend/
-│   ├── .env.example
-│   ├── email-templates/
-│   │   ├── admin.html
-│   │   └── customer.html
 │   ├── src/
 │   │   ├── middleware/
-│   │   │   └── rateLimiter.ts
 │   │   ├── routes/
-│   │   │   ├── appointments.ts
-│   │   │   └── chat.ts
 │   │   ├── services/
-│   │   │   ├── appointmentCalendar.ts
-│   │   │   ├── calendar.ts
-│   │   │   ├── chatFlow.ts
-│   │   │   ├── database.ts
-│   │   │   ├── doctors.ts
-│   │   │   ├── email.ts
-│   │   │   ├── geminiQuota.ts
-│   │   │   └── llm.ts
 │   │   ├── server.ts
 │   │   └── types.ts
 │   ├── test/
-│   │   ├── appointmentCalendar.test.ts
-│   │   ├── calendar.test.ts
-│   │   ├── chatFlow.test.ts
-│   │   ├── database.test.ts
-│   │   ├── doctors.test.ts
-│   │   ├── email.test.ts
-│   │   ├── geminiQuota.test.ts
-│   │   ├── llm.test.ts
-│   │   └── rateLimiter.test.ts
-│   ├── package.json
-│   └── tsconfig.json
+│   ├── email-templates/
+│   └── package.json
+│
 ├── frontend/
 │   ├── src/
 │   │   ├── components/
-│   │   │   ├── Chat.tsx
-│   │   │   ├── MessageBubble.tsx
-│   │   │   └── chat.css
 │   │   ├── App.tsx
 │   │   ├── api.ts
-│   │   ├── chatSuggestions.ts
-│   │   ├── doctorPresentation.ts
 │   │   ├── i18n.ts
-│   │   ├── main.tsx
-│   │   ├── types.ts
-│   │   └── vite-env.d.ts
+│   │   └── types.ts
 │   ├── test/
-│   │   └── chatSuggestions.test.ts
-│   ├── .nvmrc
-│   ├── index.html
-│   ├── package.json
-│   ├── tsconfig.json
-│   └── vite.config.ts
+│   └── package.json
+│
 ├── .gitignore
 ├── DEPLOYMENT.md
 ├── package.json
 └── package-lock.json
 ```
-
-Dependency lockfiles are tracked for the root, backend, and frontend. Local `.env` files and generated build output are not part of the project tree.
 
 ## Run locally
 
