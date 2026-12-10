@@ -11,9 +11,9 @@ An English/Hindi assistant for general health information and clinic appointment
 
 NirogAI combines a conversational interface with a clinic-configured doctor roster, Google Calendar scheduling, PostgreSQL records, and EmailJS notifications. The app is designed to help patients take the next step—not to make clinical decisions.
 
-> **Medical safety:** NirogAI provides general information only. It cannot diagnose, prescribe, or replace a qualified healthcare professional. It is not an emergency service.
+> 🩺 **Medical safety:** NirogAI provides general information only. It cannot diagnose, prescribe, or replace a qualified healthcare professional. It is not an emergency service.
 
-## Contents
+## 🧭 Contents
 
 - [Project purpose and audience](#project-purpose-and-audience)
 - [What the application does](#what-the-application-does)
@@ -32,8 +32,10 @@ NirogAI combines a conversational interface with a clinic-configured doctor rost
 - [Troubleshooting](#troubleshooting)
 - [Potential next steps](#potential-next-steps)
 - [License note](#license-note)
+- [Author](#author)
 
-## Project purpose and audience
+<a id="project-purpose-and-audience"></a>
+## 🎯 Project purpose and audience
 
 The project brings two clinic-facing tasks into one bilingual chat experience:
 
@@ -42,7 +44,8 @@ The project brings two clinic-facing tasks into one bilingual chat experience:
 
 **Intended users:** patients using a clinic's assistant, clinic staff receiving booking notifications, and developers/operators configuring the service. This repository is a software project, not a medical device or a substitute for clinical triage.
 
-## What the application does
+<a id="what-the-application-does"></a>
+## 🩺 What the application does
 
 - Supports English and Hindi chat and interface text.
 - Loads doctors and specialties from `DOCTOR_ROSTER_JSON`; booking tools validate doctor names against that roster.
@@ -55,7 +58,8 @@ The project brings two clinic-facing tasks into one bilingual chat experience:
 
 **Not implemented:** patient accounts, authentication, a patient-facing appointment history page, cancellation, or a clinical emergency workflow.
 
-## Screenshots and visual assets
+<a id="screenshots-and-visual-assets"></a>
+## 🖼️ Screenshots and visual assets
 
 There are no tracked screenshots or image assets in this repository, so this README does not present mockups as if they were the running application. Useful screenshots to add after capturing the app with configured test data:
 
@@ -66,7 +70,8 @@ There are no tracked screenshots or image assets in this repository, so this REA
 
 Store approved captures under a documentation asset directory and update this section with real image paths.
 
-## Architecture
+<a id="architecture"></a>
+## 🏗️ Architecture
 
 ```mermaid
 flowchart LR
@@ -87,7 +92,7 @@ flowchart LR
     Browser -->|"signed ICS download"| API
 ```
 
-### Booking flow
+### 🔄 Booking flow
 
 ```mermaid
 flowchart TD
@@ -107,7 +112,7 @@ flowchart TD
     L -- "Yes" --> N["Send patient and clinic notifications"]
 ```
 
-### Reschedule flow
+### 🔁 Reschedule flow
 
 ```mermaid
 flowchart LR
@@ -120,11 +125,12 @@ flowchart LR
     G --> H["Send updated notifications when configured"]
 ```
 
-### Data flow at a glance
+### 🔌 Data flow at a glance
 
 The browser stores its chat display state and preferences in `localStorage`. API requests pass through the Express application. Gemini generates responses and requests appointment tools; the backend performs calendar, database, and email operations. The backend is responsible for booking validation and persistence—an assistant response alone is not proof that an appointment was created.
 
-## Technology and dependencies
+<a id="technology-and-dependencies"></a>
+## 🧰 Technology and dependencies
 
 | Area | Technologies | Role |
 | --- | --- | --- |
@@ -139,7 +145,7 @@ The browser stores its chat display state and preferences in `localStorage`. API
 
 The project uses direct SQL and PostgreSQL schema initialization in the backend; it does not use an ORM or a separate migration command. The frontend is a single chat application, with no client-side router or additional state-management framework.
 
-### Direct dependency review
+### 📦 Direct dependency review
 
 The versions below are the ranges declared in the package manifests, not a claim that every package is at its latest upstream release.
 
@@ -153,6 +159,7 @@ The versions below are the ranges declared in the package manifests, not a claim
 
 All three npm lockfiles are tracked, so deployments should use `npm ci`. Two worthwhile maintenance improvements are to declare Node 20 in the backend package as well as the frontend, and to move backend `@types/pg` from runtime `dependencies` to `devDependencies` because it provides TypeScript declarations rather than runtime behavior. The repository has no tracked CI or automated dependency-update workflow; add dependency and integration checks before relying on unattended releases.
 
+<a id="repository-layout"></a>
 ## 📁 Repository Structure
 
 ```
@@ -184,26 +191,28 @@ NirogAI/
 └── package-lock.json
 ```
 
-## Run locally
+<a id="run-locally"></a>
+## 🚀 Run locally
 
-### Requirements
+### ✅ Requirements
 
 - Node.js 20.x and npm. The frontend's `.nvmrc` specifies Node 20.
 - A PostgreSQL database for appointment persistence.
 - Gemini, Google Calendar, and EmailJS credentials for the corresponding live integrations.
 
-### Setup
+### 🛠️ Setup
 
 From PowerShell:
 
 ```powershell
-git clone https://github.com/Abhish3k-Yadav/NirogAI.git
+git clone [https://github.com/Abhish3k-Yadav/NirogAI.git](https://github.com/Abhish3k-Yadav/NirogAI.git)
 Set-Location NirogAI
 npm run install:all
-Copy-Item backend\.env.example backend\.env
+if (-not (Test-Path backend\.env)) { New-Item -Path backend\.env -ItemType File }
+notepad backend\.env
 ```
 
-Edit `backend\.env` and replace placeholders with valid values. Do not commit this file.
+Add the backend settings from the [environment variables](#environment-variables) table to `backend\.env`. This repository currently has no tracked `backend/.env.example`; do not commit your local `.env` file.
 
 To run only the interface locally, the frontend defaults to `http://localhost:3002` for its API. To point it at another backend, create `frontend\.env` with:
 
@@ -226,9 +235,10 @@ npm run dev
 
 Development can start with missing optional integrations, but affected features will not work. Production startup requires its configured integrations and a non-empty, valid doctor roster. If PostgreSQL is unavailable at startup, the API can still serve non-database features while database initialization retries; `/ready` reports that the service is not ready. Booking and rescheduling require PostgreSQL and fail closed if records cannot be safely persisted.
 
-## Configure integrations
+<a id="configure-integrations"></a>
+## 🔧 Configure integrations
 
-### Doctor roster
+### 👩‍⚕️ Doctor roster
 
 Set `DOCTOR_ROSTER_JSON` to a JSON array of real doctors affiliated with the clinic:
 
@@ -238,13 +248,13 @@ DOCTOR_ROSTER_JSON=[{"name":"Dr. Example","specialty":"Cardiology"}]
 
 The example is illustrative, not a real roster. Use valid JSON, unique doctor names, and actual specialties. One shared calendar is used for all doctors. Production startup rejects a missing or invalid roster.
 
-### Gemini
+### ✨ Gemini
 
 Create a key in [Google AI Studio](https://aistudio.google.com/). Configure `GEMINI_PRIMARY_MODEL` and a distinct retry fallback in `GEMINI_FALLBACK_MODEL`. Defaults are `gemini-3.1-flash-lite` and `gemini-3.5-flash-lite`. The separate `/chat/stream` endpoint can use `GEMINI_MODEL`; it is not the model setting for the regular `/chat` flow. Gemini quotas are provider-controlled; the app also applies per-process request budgets.
 
 Without a Gemini key, the regular chat does not pretend to answer health or appointment requests. The stream endpoint has a minimal development fallback response and does not provide appointment tools.
 
-### Google Calendar
+### 📅 Google Calendar
 
 1. Enable the Google Calendar API in Google Cloud and create a service account.
 2. Share the clinic's calendar with the service-account email and grant permission to edit events.
@@ -252,13 +262,13 @@ Without a Gemini key, the regular chat does not pretend to answer health or appo
 
 Do not assume the shared calendar ID is `primary`. The calendar event is written to the clinic's shared calendar. The current code checks 30-minute slots from 09:00 through 16:30, closing at 17:00 India time. The Google Calendar link and signed ICS file let recipients add the event to their own calendars; the application does not silently edit recipients' personal calendars.
 
-### PostgreSQL
+### 🗄️ PostgreSQL
 
 Set `DATABASE_URL` to the provider's PostgreSQL connection string. Set `DATABASE_SSL=true` when the provider requires TLS; the backend verifies the server certificate. The backend initializes tables and indexes on startup and retries initialization every 30 seconds if the database is unavailable.
 
 Booking and rescheduling require a ready database. If saving a booking fails after the calendar event is created, the backend attempts to remove that event and does not report a successful booking. Chat can still respond when database persistence is unavailable, but database chat records should not be treated as a reliable user-visible history feature.
 
-### EmailJS
+### ✉️ EmailJS
 
 Connect an email service in EmailJS and create two templates using:
 
@@ -269,15 +279,16 @@ Configure each template's **To Email** field as `{{to_email}}`, then set the pat
 
 The ICS link uses `BACKEND_PUBLIC_URL` and `ICS_SIGNING_SECRET`; in production, use the public HTTPS API URL and a unique random signing secret of at least 32 characters. Do not reuse the EmailJS key as the signing secret.
 
-### Appointment references and rescheduling
+### 🧾 Appointment references and rescheduling
 
 New references are 10 uppercase alphanumeric characters. The first two characters come from the normalized patient name, the next two are doctor initials, and the remaining six are generated from a keyed digest of the name, email, doctor, and appointment start time. The key is newly randomized for each reference, so the reference cannot be recreated from those fields alone. The database enforces uniqueness and retries a collision. Names and email addresses are not embedded in full. A reference is an identifier, not authentication: rescheduling also requires the email address used for the original booking.
 
 Older reference formats are retained as lookup aliases by the database initialization migration so references already sent to patients can continue to be used.
 
-## Environment variables
+<a id="environment-variables"></a>
+## 🔐 Environment variables
 
-Use [`backend/.env.example`](./backend/.env.example) as the backend template. Production values belong in the host's secret manager, not in source control.
+Create `backend/.env` locally using the variables below. This repository does not currently include a tracked `.env.example`. Production values belong in the host's secret manager, not in source control.
 
 | Variable | Purpose | Requirement and default |
 | --- | --- | --- |
@@ -308,7 +319,8 @@ Use [`backend/.env.example`](./backend/.env.example) as the backend template. Pr
 | `ICS_SIGNING_SECRET` | Signed ICS download secret | Use a unique random value of at least 32 characters; required in production. |
 | `RATE_LIMIT_PER_MIN` | Request limit per client IP | Defaults to `60` per minute per backend process. |
 
-## API reference
+<a id="api-reference"></a>
+## 📡 API reference
 
 All endpoints are served by the backend origin (default `http://localhost:3002`). There is no user authentication middleware; CORS and rate limits are not authentication.
 
@@ -325,7 +337,7 @@ All endpoints are served by the backend origin (default `http://localhost:3002`)
 
 `GET /health` returns `{ "ok": true, "timestamp": "...", "uptime": 0, "version": "1.0.0" }`. `GET /doctors` returns `{ "doctors": [{ "name": "...", "specialty": "..." }] }`. `GET /ready` returns a `ready` flag and dependency configuration/status fields; it responds with HTTP `503` until the database, calendar configuration, roster, and email configuration are ready.
 
-### Chat request
+### 💬 Chat request
 
 The regular chat endpoint accepts a JSON request with a message, optional conversation history, and optional language selection:
 
@@ -341,7 +353,7 @@ The regular chat endpoint accepts a JSON request with a message, optional conver
 
 `POST /analytics` expects a non-empty `type` and optional `meta`, then returns `{ "ok": true }` when accepted. `GET /metrics` returns `{ "window": "1h", "counts": { "<event-type>": 0 } }`; it reads from PostgreSQL when configured and otherwise uses bounded in-memory counts.
 
-### Operational notes for the API
+### ⚙️ Operational notes for the API
 
 - Appointment booking only succeeds after server-side validation, calendar operations, and database persistence.
 - Rescheduling verifies the reference and original email before changing a booking.
@@ -349,7 +361,8 @@ The regular chat endpoint accepts a JSON request with a message, optional conver
 - `/health` is a liveness check; use `/ready` when checking whether booking dependencies are configured and the database is initialized.
 - Rate limiting and Gemini budgets are in-memory and apply to one backend process. They are not shared across replicas.
 
-## Data model
+<a id="data-model"></a>
+## 🗃️ Data model
 
 The schema is initialized by backend SQL in `backend/src/services/database.ts`. It includes:
 
@@ -409,7 +422,8 @@ erDiagram
 
 The current frontend keeps its conversation in browser storage and does not provide a patient history retrieval endpoint. Do not rely on the database chat tables as an account-based history feature.
 
-## Security, privacy, and limitations
+<a id="security-privacy-and-limitations"></a>
+## 🛡️ Security, privacy, and limitations
 
 - **No authentication:** users are not signed in, and API routes do not implement patient identity or access controls. CORS is a browser-origin policy, not an authorization system.
 - **Patient information:** names, email addresses, doctor, and appointment times are persisted for booking operations and passed to EmailJS for notifications. Chat content may also be persisted when database configuration is available.
@@ -421,7 +435,8 @@ The current frontend keeps its conversation in browser storage and does not prov
 
 Before using real patient data, the clinic must assess applicable privacy and healthcare requirements, obtain appropriate consent, configure access controls and retention, review provider contracts, and test with approved non-production data. Never commit `.env` files or provider credentials.
 
-## Testing and builds
+<a id="testing-and-builds"></a>
+## 🧪 Testing and builds
 
 Run from the repository root:
 
@@ -434,7 +449,8 @@ The backend tests cover scheduling, chat flow, database retry behavior, doctor r
 
 **Verified during this README update:** `npm run test:all` passed (34 backend and 9 frontend tests); `npm run build:all` completed successfully for both packages.
 
-## Deploy
+<a id="deploy"></a>
+## ☁️ Deploy
 
 The intended production shape is a Node.js backend service plus a separately hosted static frontend and managed PostgreSQL:
 
@@ -446,7 +462,8 @@ The intended production shape is a Node.js backend service plus a separately hos
 
 See [`DEPLOYMENT.md`](./DEPLOYMENT.md) for provider setup, EmailJS template configuration, deployment verification, and operational notes. The root `npm run start:production` command runs the backend with Vite preview for local preview; it is not a replacement for a production static frontend host. No provider-specific deployment manifest or CI workflow is included in the repository.
 
-## Troubleshooting
+<a id="troubleshooting"></a>
+## 🩹 Troubleshooting
 
 | Symptom | Checks |
 | --- | --- |
@@ -460,7 +477,8 @@ See [`DEPLOYMENT.md`](./DEPLOYMENT.md) for provider setup, EmailJS template conf
 
 Do not paste secrets, private patient data, or full production logs into public issues.
 
-## Potential next steps
+<a id="potential-next-steps"></a>
+## 🔭 Potential next steps
 
 These are suggestions, not implemented features or committed roadmap items:
 
@@ -470,6 +488,86 @@ These are suggestions, not implemented features or committed roadmap items:
 - Add deployment-specific health monitoring, distributed rate limiting, and CI integration tests using isolated services.
 - Define formal data retention, deletion, consent, and incident-response processes before a real clinic launch.
 
-## License note
+<a id="license-note"></a>
+## 📄 License note
 
 The root `package.json` declares `MIT`, but there is no tracked `LICENSE` file. Add and verify the intended license text before distributing the project under a formal license.
+
+<a id="author"></a>
+## ✨ Author
+
+<div align="center">
+
+<svg width="560" height="175" viewBox="0 0 560 175" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0f172a">
+        <animate attributeName="stop-color" values="#0f172a;#1e1b4b;#0f172a" dur="7s" repeatCount="indefinite" />
+      </stop>
+      <stop offset="50%" stop-color="#1e293b">
+        <animate attributeName="stop-color" values="#1e293b;#312e81;#1e293b" dur="7s" repeatCount="indefinite" />
+      </stop>
+      <stop offset="100%" stop-color="#0f172a">
+        <animate attributeName="stop-color" values="#0f172a;#0f766e;#0f172a" dur="7s" repeatCount="indefinite" />
+      </stop>
+    </linearGradient>
+    <linearGradient id="accentLine" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#38bdf8" />
+      <stop offset="50%" stop-color="#a855f7" />
+      <stop offset="100%" stop-color="#2dd4bf" />
+    </linearGradient>
+  </defs>
+
+  <!-- Animated outer glow ring -->
+  <rect x="6" y="6" width="548" height="163" rx="18" fill="url(#bgGrad)" stroke="url(#accentLine)" stroke-width="2">
+    <animate attributeName="stroke-opacity" values="0.55;1;0.55" dur="3.5s" repeatCount="indefinite" />
+  </rect>
+
+  <!-- Floating particles -->
+  <circle cx="52" cy="36" r="3" fill="#38bdf8">
+    <animate attributeName="cy" values="36;26;36" dur="3s" repeatCount="indefinite" />
+    <animate attributeName="opacity" values="0.3;0.9;0.3" dur="3s" repeatCount="indefinite" />
+  </circle>
+  <circle cx="508" cy="42" r="3.5" fill="#c084fc">
+    <animate attributeName="cy" values="42;54;42" dur="4s" repeatCount="indefinite" />
+    <animate attributeName="opacity" values="0.35;0.95;0.35" dur="4s" repeatCount="indefinite" />
+  </circle>
+  <circle cx="485" cy="138" r="2.5" fill="#2dd4bf">
+    <animate attributeName="cy" values="138;126;138" dur="3.6s" repeatCount="indefinite" />
+  </circle>
+
+  <!-- Orbiting emblem -->
+  <g transform="translate(88, 88)">
+    <circle r="34" fill="none" stroke="#38bdf8" stroke-width="1.5" stroke-dasharray="6 5" opacity="0.7">
+      <animateTransform attributeName="transform" type="rotate" from="0" to="360" dur="12s" repeatCount="indefinite" />
+    </circle>
+    <circle r="26" fill="#1e1b4b" stroke="#a855f7" stroke-width="2" />
+    <text x="0" y="7" text-anchor="middle" fill="#f8fafc" font-family="Segoe UI, Arial, sans-serif" font-size="20" font-weight="700">AY</text>
+    <circle cx="24" cy="-22" r="4" fill="#2dd4bf">
+      <animate attributeName="r" values="3;5;3" dur="2s" repeatCount="indefinite" />
+    </circle>
+  </g>
+
+  <!-- Name, Email & GitHub -->
+  <text x="148" y="64" fill="#f8fafc" font-family="Segoe UI, Arial, sans-serif" font-size="24" font-weight="700" letter-spacing="0.4">
+    Abhishek Yadav
+    <animate attributeName="opacity" values="0.9;1;0.9" dur="3s" repeatCount="indefinite" />
+  </text>
+
+  <line x1="148" y1="77" x2="512" y2="77" stroke="url(#accentLine)" stroke-width="1.5" opacity="0.65" />
+
+  <text x="148" y="104" fill="#bae6fd" font-family="Segoe UI, Arial, sans-serif" font-size="14">
+    ✉️ abhish3kkyadav@gmail.com
+  </text>
+
+  <text x="148" y="131" fill="#ddd6fe" font-family="Segoe UI, Arial, sans-serif" font-size="14">
+    ⚡ github.com/Abhish3k-Yadav
+  </text>
+</svg>
+
+<br/>
+
+[![Email](https://img.shields.io/badge/Email-abhish3kkyadav%40gmail.com-EA4335?style=for-the-badge&logo=gmail&logoColor=white)](mailto:abhish3kkyadav@gmail.com)
+[![GitHub](https://img.shields.io/badge/GitHub-Abhish3k--Yadav-181717?style=for-the-badge&logo=github&logoColor=white)](https://github.com/Abhish3k-Yadav)
+
+</div>
